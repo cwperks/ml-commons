@@ -1,6 +1,8 @@
 package org.opensearch.ml.engine.tools;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.doAnswer;
@@ -32,6 +34,7 @@ import org.opensearch.action.admin.indices.stats.CommonStats;
 import org.opensearch.action.admin.indices.stats.IndexStats;
 import org.opensearch.action.admin.indices.stats.IndicesStatsRequest;
 import org.opensearch.action.admin.indices.stats.IndicesStatsResponse;
+import org.opensearch.action.support.LocalAllIndicesRequestContext;
 import org.opensearch.cluster.ClusterState;
 import org.opensearch.cluster.health.ClusterIndexHealth;
 import org.opensearch.cluster.metadata.IndexMetadata;
@@ -41,12 +44,14 @@ import org.opensearch.cluster.routing.IndexShardRoutingTable;
 import org.opensearch.cluster.service.ClusterService;
 import org.opensearch.common.UUIDs;
 import org.opensearch.common.settings.Settings;
+import org.opensearch.common.util.concurrent.ThreadContext;
 import org.opensearch.core.action.ActionListener;
 import org.opensearch.core.common.unit.ByteSizeValue;
 import org.opensearch.core.index.Index;
 import org.opensearch.index.shard.DocsStats;
 import org.opensearch.index.store.StoreStats;
 import org.opensearch.ml.common.spi.tools.Tool;
+import org.opensearch.threadpool.ThreadPool;
 import org.opensearch.transport.client.AdminClient;
 import org.opensearch.transport.client.Client;
 import org.opensearch.transport.client.ClusterAdminClient;
@@ -66,6 +71,8 @@ public class ListIndexToolTests {
     @Mock
     private ClusterService clusterService;
     @Mock
+    private ThreadPool threadPool;
+    @Mock
     private ClusterState clusterState;
     @Mock
     private Metadata metadata;
@@ -83,6 +90,8 @@ public class ListIndexToolTests {
         when(adminClient.indices()).thenReturn(indicesAdminClient);
         when(adminClient.cluster()).thenReturn(clusterAdminClient);
         when(client.admin()).thenReturn(adminClient);
+        when(client.threadPool()).thenReturn(threadPool);
+        when(threadPool.getThreadContext()).thenReturn(new ThreadContext(Settings.EMPTY));
 
         when(indexMetadata.getState()).thenReturn(IndexMetadata.State.OPEN);
         when(indexMetadata.getCreationVersion()).thenReturn(Version.CURRENT);
@@ -130,6 +139,38 @@ public class ListIndexToolTests {
         mockUp();
         Tool tool = ListIndexTool.Factory.getInstance().create(Collections.emptyMap());
         verifyResult(tool, createParameters(null, null, null, null));
+    }
+
+    @Test
+    public void test_run_marksRequestsDerivedFromAllIndices() {
+        mockUp();
+        Tool tool = ListIndexTool.Factory.getInstance().create(Collections.emptyMap());
+
+        verifyResult(tool, createParameters(null, null, null, null));
+
+        ArgumentCaptor<IndicesStatsRequest> statsRequest = ArgumentCaptor.forClass(IndicesStatsRequest.class);
+        verify(indicesAdminClient).stats(statsRequest.capture(), isA(ActionListener.class));
+        assertTrue(statsRequest.getValue().isDerivedFromLocalAllIndices());
+
+        ArgumentCaptor<ClusterHealthRequest> healthRequest = ArgumentCaptor.forClass(ClusterHealthRequest.class);
+        verify(clusterAdminClient).health(healthRequest.capture(), isA(ActionListener.class));
+        assertTrue(healthRequest.getValue().isDerivedFromLocalAllIndices());
+    }
+
+    @Test
+    public void test_run_doesNotMarkRequestsForExplicitIndices() {
+        mockUp();
+        Tool tool = ListIndexTool.Factory.getInstance().create(Collections.emptyMap());
+
+        verifyResult(tool, createParameters("[\"index-1\"]", null, null, null));
+
+        ArgumentCaptor<IndicesStatsRequest> statsRequest = ArgumentCaptor.forClass(IndicesStatsRequest.class);
+        verify(indicesAdminClient).stats(statsRequest.capture(), isA(ActionListener.class));
+        assertFalse(statsRequest.getValue().isDerivedFromLocalAllIndices());
+
+        ArgumentCaptor<ClusterHealthRequest> healthRequest = ArgumentCaptor.forClass(ClusterHealthRequest.class);
+        verify(clusterAdminClient).health(healthRequest.capture(), isA(ActionListener.class));
+        assertFalse(healthRequest.getValue().isDerivedFromLocalAllIndices());
     }
 
     @Test
@@ -208,6 +249,8 @@ public class ListIndexToolTests {
         }).when(clusterAdminClient).state(any(ClusterStateRequest.class), isA(ActionListener.class));
 
         doAnswer(invocation -> {
+            IndicesStatsRequest request = invocation.getArgument(0);
+            assertEquals(request.isDerivedFromLocalAllIndices(), LocalAllIndicesRequestContext.isMarked(threadPool.getThreadContext()));
             ActionListener<IndicesStatsResponse> actionListener = invocation.getArgument(1);
             IndicesStatsResponse response = mock(IndicesStatsResponse.class);
             Map<String, IndexStats> indicesStats = new HashMap<>();
@@ -242,6 +285,8 @@ public class ListIndexToolTests {
         }).when(indicesAdminClient).stats(any(IndicesStatsRequest.class), isA(ActionListener.class));
 
         doAnswer(invocation -> {
+            ClusterHealthRequest request = invocation.getArgument(0);
+            assertEquals(request.isDerivedFromLocalAllIndices(), LocalAllIndicesRequestContext.isMarked(threadPool.getThreadContext()));
             ActionListener<ClusterHealthResponse> actionListener = invocation.getArgument(1);
             ClusterHealthResponse response = mock(ClusterHealthResponse.class);
             Map<String, ClusterIndexHealth> clusterIndexHealthMap = new HashMap<>();

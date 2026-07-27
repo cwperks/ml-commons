@@ -43,6 +43,8 @@ import org.opensearch.action.pagination.PageParams;
 import org.opensearch.action.pagination.PageToken;
 import org.opensearch.action.support.GroupedActionListener;
 import org.opensearch.action.support.IndicesOptions;
+import org.opensearch.action.support.LocalAllIndicesRequest;
+import org.opensearch.action.support.LocalAllIndicesRequestContext;
 import org.opensearch.cluster.health.ClusterIndexHealth;
 import org.opensearch.cluster.metadata.IndexMetadata;
 import org.opensearch.cluster.service.ClusterService;
@@ -293,6 +295,7 @@ public class ListIndexTool implements Tool {
             indicesToBeQueried,
             subRequestIndicesOptions,
             includeUnloadedSegments,
+            indices,
             client,
             ActionListener.wrap(groupedListener::onResponse, groupedListener::onFailure)
         );
@@ -302,6 +305,7 @@ public class ListIndexTool implements Tool {
             subRequestIndicesOptions,
             local,
             clusterManagerNodeTimeout,
+            indices,
             client,
             ActionListener.wrap(groupedListener::onResponse, groupedListener::onFailure)
         );
@@ -363,6 +367,7 @@ public class ListIndexTool implements Tool {
         final IndicesOptions indicesOptions,
         final boolean local,
         final TimeValue clusterManagerNodeTimeout,
+        final String[] originalIndices,
         final Client client,
         final ActionListener<ClusterHealthResponse> listener
     ) {
@@ -372,14 +377,17 @@ public class ListIndexTool implements Tool {
         request.indicesOptions(indicesOptions);
         request.local(local);
         request.clusterManagerNodeTimeout(clusterManagerNodeTimeout);
+        LocalAllIndicesRequest.markIfAllIndices(request, originalIndices);
 
-        client.admin().cluster().health(request, listener);
+        LocalAllIndicesRequestContext
+            .runWithContext(client.threadPool().getThreadContext(), request, () -> client.admin().cluster().health(request, listener));
     }
 
     private void sendIndicesStatsRequest(
         final String[] indices,
         final IndicesOptions indicesOptions,
         final boolean includeUnloadedSegments,
+        final String[] originalIndices,
         final Client client,
         final ActionListener<IndicesStatsResponse> listener
     ) {
@@ -389,8 +397,10 @@ public class ListIndexTool implements Tool {
         request.indicesOptions(indicesOptions);
         request.all();
         request.includeUnloadedSegments(includeUnloadedSegments);
+        LocalAllIndicesRequest.markIfAllIndices(request, originalIndices);
 
-        client.admin().indices().stats(request, listener);
+        LocalAllIndicesRequestContext
+            .runWithContext(client.threadPool().getThreadContext(), request, () -> client.admin().indices().stats(request, listener));
     }
 
     // group listener only accept two action response: IndicesStatsResponse and ClusterHealthResponse
